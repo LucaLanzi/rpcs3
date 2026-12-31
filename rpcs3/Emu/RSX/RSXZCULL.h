@@ -148,6 +148,19 @@ namespace rsx
 			u64 m_timer = 0;
 
 			std::vector<queued_report_write> m_pending_writes{};
+
+			// Labels released by the FIFO that must not become visible before the reports queued ahead of them.
+			// Never non-empty unless claimed reports are pending.
+			struct deferred_label
+			{
+				u32 address;
+				u32 value;
+				usz reports_ahead;
+			};
+			std::vector<deferred_label> m_deferred_labels{};
+
+			// Writes out the labels whose reports have all been retired
+			void release_deferred_labels(usz retired_reports);
 			std::array<query_stat_counter, max_stat_registers> m_statistics_map{};
 
 			// Enables/disables the ZCULL unit
@@ -218,6 +231,12 @@ namespace rsx
 
 			// Sync hint notification
 			void on_sync_hint(sync_hint_payload_t payload);
+
+			// Queue a label write behind the pending reports. Returns false if there is nothing to wait for.
+			bool defer_label(class ::rsx::thread* ptimer, u32 address, u32 value);
+
+			bool has_deferred_labels() const { return !m_deferred_labels.empty(); }
+			bool is_label_deferred(u32 address) const;
 
 			// Check for pending writes
 			bool has_pending() const { return !m_pending_writes.empty(); }

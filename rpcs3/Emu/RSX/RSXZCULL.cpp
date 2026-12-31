@@ -74,7 +74,7 @@ namespace rsx
 
 		bool ZCULL_control::check_host_query(occlusion_query_info* query)
 		{
-			return query->orphaned || m_provider->check_occlusion_query_status(query);
+			return query->orphaned || g_cfg.video.zcull_always_visible || m_provider->check_occlusion_query_status(query);
 		}
 
 		void ZCULL_control::read_host_query(occlusion_query_info* query)
@@ -82,6 +82,13 @@ namespace rsx
 			if (query->orphaned)
 			{
 				// Same result as the null provider
+				query->result = umax;
+				return;
+			}
+
+			if (g_cfg.video.zcull_always_visible)
+			{
+				m_provider->discard_occlusion_query(query);
 				query->result = umax;
 				return;
 			}
@@ -524,13 +531,13 @@ namespace rsx
 				return;
 			}
 
-			if (!m_critical_reports_in_flight)
+			if (!m_critical_reports_in_flight && m_deferred_labels.empty())
 			{
 				// Valid call, but nothing important queued up
 				return;
 			}
 
-			if (g_cfg.video.relaxed_zcull_sync)
+			if (g_cfg.video.relaxed_zcull_sync && m_deferred_labels.empty())
 			{
 				update(ptimer, 0, true);
 				return;
@@ -541,7 +548,7 @@ namespace rsx
 			{
 				if (It->sink && It->query && It->query->num_draws)
 				{
-					if (It->query->sync_tag > m_sync_tag)
+					if (It->query->sync_tag > m_sync_tag && !g_cfg.video.zcull_always_visible)
 					{
 						// rsx_log.trace("[Performance warning] Query hint emit during sync command.");
 						ptimer->sync_hint(FIFO::interrupt_hint::zcull_sync, { .query = It->query });
@@ -626,6 +633,7 @@ namespace rsx
 
 			//Decrement jobs counter
 			ptimer->async_tasks_pending -= processed;
+			release_deferred_labels(processed);
 		}
 
 		void ZCULL_control::update(::rsx::thread* ptimer, u32 sync_address, bool hint)
@@ -755,7 +763,75 @@ namespace rsx
 				}
 
 				ptimer->async_tasks_pending -= processed;
+				release_deferred_labels(processed);
 			}
+		}
+
+		bool ZCULL_control::defer_label(::rsx::thread* ptimer, u32 address, u32 value)
+		{
+			if (!g_cfg.video.deferred_zcull_labels)
+			{
+				return false;
+			}
+
+			if (!m_critical_reports_in_flight && m_deferred_labels.empty())
+			{
+				// Same condition under which sync() does not wait
+				return false;
+			}
+
+			// Unclaimed reports sit at the back of the queue and have no write address yet, nothing can wait on them
+			usz claimed = m_pending_writes.size();
+			while (claimed && !m_pending_writes[claimed - 1].sink)
+			{
+				claimed--;
+			}
+
+			if (!claimed)
+			{
+				return false;
+			}
+
+			// Submit the queries now so that the results arrive as early as possible
+			for (usz i = claimed; i > 0; --i)
+			{
+				if (const auto query = m_pending_writes[i - 1].query; query && query->num_draws)
+				{
+					if (query->sync_tag > m_sync_tag && !g_cfg.video.zcull_always_visible)
+					{
+						ptimer->sync_hint(FIFO::interrupt_hint::zcull_sync, { .query = query });
+					}
+
+					break;
+				}
+			}
+
+			m_deferred_labels.push_back({ address, value, claimed });
+			return true;
+		}
+
+		bool ZCULL_control::is_label_deferred(u32 address) const
+		{
+			return std::any_of(m_deferred_labels.begin(), m_deferred_labels.end(), [&](const auto& label) { return label.address == address; });
+		}
+
+		void ZCULL_control::release_deferred_labels(usz retired_reports)
+		{
+			// reports_ahead never decreases along the queue, so the completed labels are always a prefix
+			usz released = 0;
+			for (auto& label : m_deferred_labels)
+			{
+				if (label.reports_ahead > retired_reports)
+				{
+					label.reports_ahead -= retired_reports;
+					continue;
+				}
+
+				vm::write<atomic_t<RsxSemaphore>>(label.address, label.value);
+				released++;
+			}
+
+			m_deferred_labels.erase(m_deferred_labels.begin(), m_deferred_labels.begin() + released);
 		}
 
 		flags32_t ZCULL_control::read_barrier(::rsx::thread* ptimer, u32 memory_address, u32 memory_range, flags32_t flags)

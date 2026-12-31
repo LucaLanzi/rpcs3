@@ -38,6 +38,12 @@ namespace rsx
 			RSX(ctx)->last_sema_cmd = RSX(ctx)->fifo_ctrl->get_pos() - 4;
 			RSX(ctx)->last_sema_addr = addr;
 
+			// The value may be coming from a deferred label, or from a CPU thread that is itself waiting on one
+			if (auto& zcull = RSX(ctx)->zcull(); zcull.has_deferred_labels() && (sema != arg || zcull.is_label_deferred(addr)))
+			{
+				zcull.sync(RSX(ctx));
+			}
+
 			if (sema == arg)
 			{
 				// Flip semaphore doesnt need wake-up delay

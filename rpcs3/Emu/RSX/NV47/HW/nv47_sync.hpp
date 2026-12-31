@@ -22,11 +22,31 @@ namespace rsx
 				// First, queue the GPU work. If it flushes the queue for us, the following routines will be faster.
 				const bool handled = RSX(ctx)->get_backend_config().supports_host_gpu_labels && RSX(ctx)->renderer()->release_GCM_label(type, address, data);
 
-				if (vm::_ref<RsxSemaphore>(address) == data)
+				auto& zcull = RSX(ctx)->zcull();
+
+				if (!zcull.has_deferred_labels() && vm::_ref<RsxSemaphore>(address) == data)
 				{
 					// It's a no-op to write the same value (although there is a delay in real-hw so it's more accurate to allow GPU label in this case)
 					// There is no possible way for the guest to know that the label has been processed so we can skip MM sync here.
 					return;
+				}
+
+				if constexpr (FlushPipe && !FlushDMA)
+				{
+					// NV406E release. Let the label trail the reports it guards instead of waiting for them here.
+					rsx::mm_flush();
+
+					if (!handled && zcull.defer_label(RSX(ctx), address, data))
+					{
+						ctx->graphics_state |= rsx::pipeline_state::fragment_program_needs_rehash | rsx::pipeline_state::fragment_constants_dirty;
+						return;
+					}
+				}
+
+				if (zcull.has_deferred_labels())
+				{
+					// Labels must become visible in submission order
+					zcull.sync(RSX(ctx));
 				}
 
 				if constexpr (FlushDMA || FlushPipe)
