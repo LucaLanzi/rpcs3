@@ -33,9 +33,16 @@
 
 #include "util/asm.hpp"
 
+#include <optional>
 #include <span>
 #include <thread>
 #include <unordered_set>
+
+#ifdef __APPLE__
+#include <mach/mach.h>
+#include <mach/mach_time.h>
+#include <pthread.h>
+#endif
 
 
 #define CMD_DEBUG 0
@@ -865,7 +872,27 @@ namespace rsx
 		} join_vblank_obj{ m_display };
 
 		// Raise priority above other threads
-		thread_ctrl::scoped_priority high_prio(+1);
+		std::optional<thread_ctrl::scoped_priority> high_prio;
+#ifdef __APPLE__
+		if (g_cfg.video.deferred_zcull_labels)
+		{
+			// Setting a POSIX priority opts the thread out of QoS. Ask for a real-time share instead to stay on the fast cores.
+			mach_timebase_info_data_t tb{};
+			mach_timebase_info(&tb);
+			const auto ms = [&](u64 v) { return static_cast<u32>(v * 1'000'000 * tb.denom / tb.numer); };
+			thread_time_constraint_policy_data_t policy{ ms(33), ms(30), ms(33), 1 };
+
+			if (const auto err = thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
+				reinterpret_cast<thread_policy_t>(&policy), THREAD_TIME_CONSTRAINT_POLICY_COUNT))
+			{
+				rsx_log.error("Failed to set real-time priority (error=%d)", static_cast<int>(err));
+			}
+		}
+		else
+#endif
+		{
+			high_prio.emplace(+1);
+		}
 
 		if (g_cfg.core.thread_scheduler != thread_scheduler_mode::os)
 		{

@@ -159,6 +159,13 @@ namespace rsx
 			};
 			std::vector<deferred_label> m_deferred_labels{};
 
+			// Set while retiring reports without waiting for the host
+			bool m_assume_visible = false;
+
+			// Last NV406E label written, and when break_label_stall() last looked at a stall
+			u32 m_last_label_addr = 0;
+			u64 m_last_stall_check = 0;
+
 			// Writes out the labels whose reports have all been retired
 			void release_deferred_labels(usz retired_reports);
 			std::array<query_stat_counter, max_stat_registers> m_statistics_map{};
@@ -233,10 +240,18 @@ namespace rsx
 			void on_sync_hint(sync_hint_payload_t payload);
 
 			// Queue a label write behind the pending reports. Returns false if there is nothing to wait for.
-			bool defer_label(class ::rsx::thread* ptimer, u32 address, u32 value);
+			bool defer_label(class ::rsx::thread* ptimer, u32 address, u32 value, bool submit);
 
 			bool has_deferred_labels() const { return !m_deferred_labels.empty(); }
 			bool is_label_deferred(u32 address) const;
+
+			// Retire everything now. Queries that the host has not finished yet are reported as visible.
+			void sync_assume_visible(class ::rsx::thread* ptimer);
+
+			void set_last_label(u32 address) { m_last_label_addr = address; }
+
+			// Called while the FIFO spins on a jump-to-self. Releases SPUs that are stuck waiting on a label behind it.
+			void break_label_stall(u64 spinning_since);
 
 			// Check for pending writes
 			bool has_pending() const { return !m_pending_writes.empty(); }

@@ -3,6 +3,8 @@
 #include "Core/RSXReservationLock.hpp"
 #include "Host/MM.h"
 #include "RSXThread.h"
+#include "Emu/Cell/SPUThread.h"
+#include "Emu/IdManager.h"
 
 namespace rsx
 {
@@ -74,7 +76,7 @@ namespace rsx
 
 		bool ZCULL_control::check_host_query(occlusion_query_info* query)
 		{
-			return query->orphaned || g_cfg.video.zcull_always_visible || m_provider->check_occlusion_query_status(query);
+			return query->orphaned || m_provider->check_occlusion_query_status(query);
 		}
 
 		void ZCULL_control::read_host_query(occlusion_query_info* query)
@@ -86,7 +88,7 @@ namespace rsx
 				return;
 			}
 
-			if (g_cfg.video.zcull_always_visible)
+			if (m_assume_visible && !m_provider->check_occlusion_query_status(query))
 			{
 				m_provider->discard_occlusion_query(query);
 				query->result = umax;
@@ -548,7 +550,7 @@ namespace rsx
 			{
 				if (It->sink && It->query && It->query->num_draws)
 				{
-					if (It->query->sync_tag > m_sync_tag && !g_cfg.video.zcull_always_visible)
+					if (It->query->sync_tag > m_sync_tag)
 					{
 						// rsx_log.trace("[Performance warning] Query hint emit during sync command.");
 						ptimer->sync_hint(FIFO::interrupt_hint::zcull_sync, { .query = It->query });
@@ -767,7 +769,7 @@ namespace rsx
 			}
 		}
 
-		bool ZCULL_control::defer_label(::rsx::thread* ptimer, u32 address, u32 value)
+		bool ZCULL_control::defer_label(::rsx::thread* ptimer, u32 address, u32 value, bool submit)
 		{
 			if (!g_cfg.video.deferred_zcull_labels)
 			{
@@ -793,11 +795,11 @@ namespace rsx
 			}
 
 			// Submit the queries now so that the results arrive as early as possible
-			for (usz i = claimed; i > 0; --i)
+			for (usz i = submit ? claimed : 0; i > 0; --i)
 			{
 				if (const auto query = m_pending_writes[i - 1].query; query && query->num_draws)
 				{
-					if (query->sync_tag > m_sync_tag && !g_cfg.video.zcull_always_visible)
+					if (query->sync_tag > m_sync_tag)
 					{
 						ptimer->sync_hint(FIFO::interrupt_hint::zcull_sync, { .query = query });
 					}
@@ -808,6 +810,46 @@ namespace rsx
 
 			m_deferred_labels.push_back({ address, value, claimed });
 			return true;
+		}
+
+		void ZCULL_control::sync_assume_visible(::rsx::thread* ptimer)
+		{
+			m_assume_visible = true;
+			sync(ptimer);
+			m_assume_visible = false;
+		}
+
+		void ZCULL_control::break_label_stall(u64 spinning_since)
+		{
+			// SPU jobs patch out jump-to-self commands once their output is ready, and wait on a label for output space.
+			// If the host preempts one job for long enough, the others can use up the space that it needs. The space is then
+			// only released by commands behind the jump that the job was meant to patch, and nothing moves again.
+			constexpr u64 stall_us = 200'000;
+			const u64 now = get_system_time();
+
+			if (!m_last_label_addr || now - spinning_since < stall_us || now - m_last_stall_check < stall_us)
+			{
+				return;
+			}
+
+			m_last_stall_check = now;
+
+			u32 waiting = 0;
+			idm::select<named_thread<spu_thread>>([&](u32, spu_thread& spu)
+			{
+				waiting += spu.ch_mfc_cmd.eal == m_last_label_addr && spu.ch_mfc_cmd.size == 4;
+			});
+
+			if (!waiting)
+			{
+				return;
+			}
+
+			// ponytail: fixed step past the current value, the next label release restores the real sequence
+			auto& label = *vm::_ptr<atomic_be_t<u32>>(m_last_label_addr);
+			const u32 value = label.load();
+			label.store(value + 1024);
+			rsx_log.warning("Broke an SPU/RSX label deadlock (label=0x%x, value=%u, waiting SPUs=%u)", m_last_label_addr, value, waiting);
 		}
 
 		bool ZCULL_control::is_label_deferred(u32 address) const

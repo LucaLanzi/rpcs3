@@ -38,13 +38,11 @@ namespace rsx
 			RSX(ctx)->last_sema_cmd = RSX(ctx)->fifo_ctrl->get_pos() - 4;
 			RSX(ctx)->last_sema_addr = addr;
 
-			// The value may be coming from a deferred label, or from a CPU thread that is itself waiting on one
-			if (auto& zcull = RSX(ctx)->zcull(); zcull.has_deferred_labels() && (sema != arg || zcull.is_label_deferred(addr)))
-			{
-				zcull.sync(RSX(ctx));
-			}
+			// The value may be coming from a deferred label, or from a CPU thread that is itself waiting on one.
+			// Keep retiring reports while waiting instead of draining the whole queue.
+			auto& zcull = RSX(ctx)->zcull();
 
-			if (sema == arg)
+			if (sema == arg && !zcull.is_label_deferred(addr))
 			{
 				// Flip semaphore doesnt need wake-up delay
 				if (addr != ctx->fw.label_addr + 0x10)
@@ -63,7 +61,7 @@ namespace rsx
 			u64 start = get_system_time();
 			u64 last_check_val = start;
 
-			while (sema != arg)
+			while (sema != arg || zcull.is_label_deferred(addr))
 			{
 				if (RSX(ctx)->test_stopped())
 				{
@@ -107,6 +105,13 @@ namespace rsx
 				}
 
 				RSX(ctx)->renderer()->on_semaphore_acquire_wait();
+
+				if (zcull.has_deferred_labels())
+				{
+					zcull.update(RSX(ctx));
+					utils::spin_on_cacheline_once(atomic_sema, sema, 10);
+					continue;
+				}
 
 				// Wait until the value changes or until 100us pass.
 				utils::spin_on_cacheline_once(atomic_sema, sema, 100);
@@ -152,6 +157,7 @@ namespace rsx
 				arg = 1;
 			}
 
+			RSX(ctx)->zcull().set_last_label(addr);
 			util::write_gcm_label<false, true>(ctx, reg, addr, arg);
 		}
 	}

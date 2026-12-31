@@ -31,14 +31,24 @@ namespace rsx
 					return;
 				}
 
-				if constexpr (FlushPipe && !FlushDMA)
+				if (!handled && (FlushPipe || zcull.has_deferred_labels()))
 				{
-					// NV406E release. Let the label trail the reports it guards instead of waiting for them here.
+					// Let the label trail the reports it guards instead of waiting for them here.
+					// Labels that do not flush the pipe only queue up to stay in submission order.
 					rsx::mm_flush();
 
-					if (!handled && zcull.defer_label(RSX(ctx), address, data))
+					if constexpr (FlushDMA)
 					{
-						ctx->graphics_state |= rsx::pipeline_state::fragment_program_needs_rehash | rsx::pipeline_state::fragment_constants_dirty;
+						g_fxo->get<rsx::dma_manager>().sync();
+					}
+
+					if (zcull.defer_label(RSX(ctx), address, data, FlushPipe))
+					{
+						if constexpr (FlushPipe)
+						{
+							ctx->graphics_state |= rsx::pipeline_state::fragment_program_needs_rehash | rsx::pipeline_state::fragment_constants_dirty;
+						}
+
 						return;
 					}
 				}

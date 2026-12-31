@@ -161,7 +161,6 @@ struct cfg_root : cfg::node
 		cfg::_bool multithreaded_rsx{ this, "Multithreaded RSX", false };
 		cfg::_bool relaxed_zcull_sync{ this, "Relaxed ZCULL Sync", false };
 		cfg::_bool deferred_zcull_labels{ this, "Deferred ZCULL Labels", false }; // Queue NV406E labels behind pending reports instead of stalling RSX
-		cfg::_bool zcull_always_visible{ this, "ZCULL Always Visible", false }; // Report every occlusion query as visible without waiting for the host GPU
 		cfg::_bool force_hw_MSAA_resolve{ this, "Force Hardware MSAA Resolve", false, true };
 		cfg::_bool stereo_enabled{ this, "3D Display Enabled", false };
 		cfg::_enum<stereo_render_mode_options> stereo_render_mode{ this, "3D Display Mode", stereo_render_mode_options::disabled, true };

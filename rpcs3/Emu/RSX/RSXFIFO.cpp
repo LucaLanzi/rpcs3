@@ -772,8 +772,18 @@ namespace rsx
 					performance_counters.FIFO_idle_timestamp = get_system_time();
 					performance_counters.state = FIFO::state::empty;
 				}
+				else if (zcull_ctrl->has_deferred_labels())
+				{
+					// The guest is most likely waiting for these labels before it sends more work
+					zcull_ctrl->sync_assume_visible(this);
+				}
 				else
 				{
+					if (g_cfg.video.deferred_zcull_labels && performance_counters.state == FIFO::state::spinning)
+					{
+						zcull_ctrl->break_label_stall(performance_counters.FIFO_idle_timestamp);
+					}
+
 					std::this_thread::yield();
 				}
 
