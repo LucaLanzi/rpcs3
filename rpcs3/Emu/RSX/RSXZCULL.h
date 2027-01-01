@@ -159,9 +159,6 @@ namespace rsx
 			};
 			std::vector<deferred_label> m_deferred_labels{};
 
-			// Set while retiring reports without waiting for the host
-			bool m_assume_visible = false;
-
 			// Last NV406E label written, and when break_label_stall() last looked at a stall
 			u32 m_last_label_addr = 0;
 			u64 m_last_stall_check = 0;
@@ -244,9 +241,6 @@ namespace rsx
 
 			bool has_deferred_labels() const { return !m_deferred_labels.empty(); }
 			bool is_label_deferred(u32 address) const;
-
-			// Retire everything now. Queries that the host has not finished yet are reported as visible.
-			void sync_assume_visible(class ::rsx::thread* ptimer);
 
 			void set_last_label(u32 address) { m_last_label_addr = address; }
 

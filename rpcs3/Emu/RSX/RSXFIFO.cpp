@@ -775,7 +775,7 @@ namespace rsx
 				else if (zcull_ctrl->has_deferred_labels())
 				{
 					// The guest is most likely waiting for these labels before it sends more work
-					zcull_ctrl->sync_assume_visible(this);
+					zcull_ctrl->sync(this);
 				}
 				else
 				{

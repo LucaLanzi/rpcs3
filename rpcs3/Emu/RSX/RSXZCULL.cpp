@@ -88,13 +88,6 @@ namespace rsx
 				return;
 			}
 
-			if (m_assume_visible && !m_provider->check_occlusion_query_status(query))
-			{
-				m_provider->discard_occlusion_query(query);
-				query->result = umax;
-				return;
-			}
-
 			m_provider->get_occlusion_query_result(query);
 		}
 
@@ -810,13 +803,6 @@ namespace rsx
 
 			m_deferred_labels.push_back({ address, value, claimed });
 			return true;
-		}
-
-		void ZCULL_control::sync_assume_visible(::rsx::thread* ptimer)
-		{
-			m_assume_visible = true;
-			sync(ptimer);
-			m_assume_visible = false;
 		}
 
 		void ZCULL_control::break_label_stall(u64 spinning_since)
